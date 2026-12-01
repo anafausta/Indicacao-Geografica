@@ -12,6 +12,27 @@ namespace OdisseiaVR.Tour.Data
     }
 
     /// <summary>
+    /// Modelo de domínio que representa um Hotspot Interativo no cenário 360°.
+    /// </summary>
+    public sealed class HotspotData
+    {
+        public string Id { get; }
+        public string Title { get; }
+        public string Description { get; }
+        public Vector3 Position { get; }
+        public string ImagePath { get; }
+
+        public HotspotData(string id, string title, string description, Vector3 position, string imagePath = null)
+        {
+            Id = id;
+            Title = title;
+            Description = description;
+            Position = position;
+            ImagePath = imagePath;
+        }
+    }
+
+    /// <summary>
     /// Um passo do tour. Substitui a classe Desafio que misturava quiz e vídeo
     /// (campos de quiz vazios em vídeos, flag IsVideo). Cada tipo carrega só o que usa.
     /// </summary>
@@ -32,16 +53,47 @@ namespace OdisseiaVR.Tour.Data
         public string Question { get; }
         public IReadOnlyList<string> Answers { get; }
         public int CorrectAnswerIndex { get; }
+        public IReadOnlyList<HotspotData> Hotspots { get; } // Campo adicionado
 
         public override ChallengeKind Kind => ChallengeKind.Quiz;
 
         public QuizChallenge(float yRotation, Material panorama, string question,
-                             IEnumerable<string> answers, int correctAnswerIndex) : base(yRotation)
+                             IEnumerable<string> answers, int correctAnswerIndex,
+                             IEnumerable<HotspotData> hotspots = null) : base(yRotation)
         {
             Panorama = panorama;
             Question = question;
-            Answers = new List<string>(answers ?? new List<string>());
-            CorrectAnswerIndex = correctAnswerIndex;
+            Hotspots = new List<HotspotData>(hotspots ?? new List<HotspotData>());
+
+            var answerList = new List<string>(answers ?? new List<string>());
+
+            // Valida se existem respostas e se o índice recebido do JSON é válido
+            if (answerList.Count > 0 && correctAnswerIndex >= 0 && correctAnswerIndex < answerList.Count)
+            {
+                // 1. Guarda o texto da resposta correta antes de embaralhar
+                string correctAnswerText = answerList[correctAnswerIndex];
+
+                // 2. Embaralha a lista localmente (Algoritmo de Fisher-Yates)
+                int n = answerList.Count;
+                while (n > 1)
+                {
+                    n--;
+                    int k = UnityEngine.Random.Range(0, n + 1);
+                    string temp = answerList[k];
+                    answerList[k] = answerList[n];
+                    answerList[n] = temp;
+                }
+
+                Answers = answerList;
+                // 3. Busca a nova posição da resposta correta e salva como o novo ID válido
+                CorrectAnswerIndex = answerList.IndexOf(correctAnswerText);
+            }
+            else
+            {
+                // Fallback de segurança
+                Answers = answerList;
+                CorrectAnswerIndex = correctAnswerIndex;
+            }
         }
 
         public bool IsCorrect(int answerIndex) => answerIndex == CorrectAnswerIndex;
