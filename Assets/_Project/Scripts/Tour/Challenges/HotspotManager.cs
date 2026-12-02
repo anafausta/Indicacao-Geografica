@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using OdisseiaVR.Tour.Data;
@@ -16,10 +17,11 @@ namespace OdisseiaVR.Tour.Challenges
 
         private readonly List<GameObject> activeHotspotObjects = new List<GameObject>();
 
+        public event Action<string> HotspotOpened;
+
         /// <summary>
         /// Instancia e posiciona os Hotspots no cenário a partir da lista fornecida pelo desafio.
         /// </summary>
-
         public void SpawnHotspots(IReadOnlyList<HotspotData> hotspotsData, float panoramaYaw)
         {
             ClearHotspots();
@@ -51,10 +53,15 @@ namespace OdisseiaVR.Tour.Challenges
         }
 
         /// <summary>
-        /// Exibe o Pop-up com os dados do Hotspot clicado.
+        /// Exibe o Pop-up com os dados do Hotspot clicado e notifica a abertura para estatísticas.
         /// </summary>
         public void ShowPopup(HotspotData data)
         {
+            if (data != null && !string.IsNullOrWhiteSpace(data.Id))
+            {
+                HotspotOpened?.Invoke(data.Id);
+            }
+
             if (popupUI != null)
             {
                 popupUI.DisplayInfo(data, OnPopupClosed);

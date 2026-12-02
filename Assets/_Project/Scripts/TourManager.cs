@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using OdisseiaVR.Core;
 using OdisseiaVR.Tour.Challenges;
 using OdisseiaVR.Tour.Data;
@@ -22,12 +23,16 @@ namespace OdisseiaVR.Tour
         [SerializeField] private PanoramaPresenter panorama;
         [SerializeField] private VideoPanoramaPlayer videoPlayer;
         [SerializeField] private TourAudio audioHub;
-        [SerializeField] private HotspotManager hotspotManager; // NOVO: Referência do HotspotManager
+        [SerializeField] private HotspotManager hotspotManager;
         [Tooltip("Opcional: deixe vazio para testar no Editor sem headset.")]
         [SerializeField] private XrTourInput xrInput;
 
-        [Header("Configurações")]
+        [Header("Configurações e Gamificação")]
         [SerializeField] private TourSettings settings = new TourSettings();
+        [SerializeField] private QuizScoreCounterUI scoreCounterUI;
+        [SerializeField] private TourSummaryUI summaryUI;
+
+        private readonly TourSessionStats sessionStats = new TourSessionStats();
 
         private ITourRepository repository;
         private TourProgress progress;
@@ -52,8 +57,7 @@ namespace OdisseiaVR.Tour
 
             var all = new IChallengeHandler[]
             {
-                // Injetamos o hotspotManager no construtor do QuizChallengeHandler
-                new QuizChallengeHandler(uiManager, panorama, audioHub, hotspotManager, settings.feedbackDelay, this),
+                new QuizChallengeHandler(uiManager, panorama, audioHub, hotspotManager, settings.feedbackDelay, this, sessionStats),
                 new VideoChallengeHandler(uiManager, panorama, videoPlayer, audioHub)
             };
 
@@ -64,6 +68,11 @@ namespace OdisseiaVR.Tour
         private void OnEnable()
         {
             uiManager.ExitRequested += RequestExit;
+
+            if (hotspotManager != null)
+            {
+                hotspotManager.HotspotOpened += sessionStats.RegisterHotspotOpened;
+            }
 
             if (xrInput != null)
             {
@@ -76,6 +85,11 @@ namespace OdisseiaVR.Tour
         {
             uiManager.ExitRequested -= RequestExit;
 
+            if (hotspotManager != null)
+            {
+                hotspotManager.HotspotOpened -= sessionStats.RegisterHotspotOpened;
+            }
+
             if (xrInput != null)
             {
                 xrInput.ExitRequested -= RequestExit;
@@ -86,6 +100,14 @@ namespace OdisseiaVR.Tour
         private IEnumerator Start()
         {
             uiManager.SetInteractable(false);
+            if (summaryUI != null) summaryUI.gameObject.SetActive(false);
+
+            sessionStats.Reset();
+            if (scoreCounterUI != null)
+            {
+                scoreCounterUI.Bind(sessionStats);
+                scoreCounterUI.gameObject.SetActive(false);
+            }
 
             int lastIndex = Mathf.Max(0, repository.LocationCount - 1);
             int startIndex = Mathf.Clamp(AppContext.Session.SelectedLocationIndex, 0, lastIndex);
@@ -115,8 +137,25 @@ namespace OdisseiaVR.Tour
             if (activeHandler != null) activeHandler.End();
 
             Challenge challenge = progress.CurrentChallenge;
+            UpdateScoreCounterVisibilityAndProgress(challenge);
+
             activeHandler = handlers[challenge.Kind];
             activeHandler.Begin(new ChallengeContext(challenge, progress.CurrentLocation, OnChallengeCompleted));
+        }
+
+        private void UpdateScoreCounterVisibilityAndProgress(Challenge currentChallenge)
+        {
+            if (scoreCounterUI == null) return;
+
+            bool isQuiz = currentChallenge.Kind == ChallengeKind.Quiz;
+            scoreCounterUI.gameObject.SetActive(isQuiz);
+
+            if (isQuiz && progress.CurrentLocation != null)
+            {
+                var quizzes = progress.CurrentLocation.Challenges.OfType<QuizChallenge>().ToList();
+                int currentNumber = quizzes.IndexOf((QuizChallenge)currentChallenge) + 1;
+                scoreCounterUI.UpdateProgress(Mathf.Max(1, currentNumber), Mathf.Max(1, quizzes.Count));
+            }
         }
 
         private void OnChallengeCompleted()
@@ -144,11 +183,44 @@ namespace OdisseiaVR.Tour
 
                 case AdvanceResult.TourFinished:
                     audioHub.PlayVictory();
-                    yield return ReturnToLobby();
+                    ShowTourSummary();
                     break;
             }
 
             isTransitioning = false;
+        }
+
+        private void ShowTourSummary()
+        {
+            Debug.Log("[TourManager] ShowTourSummary() iniciado.");
+
+            if (activeHandler != null) activeHandler.End();
+            activeHandler = null;
+
+            uiManager.SetInteractable(false);
+
+            if (scoreCounterUI != null)
+            {
+                // Desativa o Canvas inteiro do PainelQuiz (pai do QuizScoreCounter)
+                Canvas quizCanvas = scoreCounterUI.GetComponentInParent<Canvas>(true);
+                if (quizCanvas != null)
+                    quizCanvas.gameObject.SetActive(false);
+
+                scoreCounterUI.gameObject.SetActive(false);
+            }
+
+            if (summaryUI != null)
+            {
+                summaryUI.Show(sessionStats, () =>
+                {
+                    if (!isTransitioning)
+                        StartCoroutine(ReturnToLobby());
+                });
+            }
+            else
+            {
+                Debug.LogError("[TourManager] summaryUI está NULO!");
+            }
         }
 
         private IEnumerator GoToNextLocation()
@@ -207,7 +279,7 @@ namespace OdisseiaVR.Tour
             var request = new SceneLoadRequest
             {
                 SceneName = settings.lobbySceneName,
-                MessageTemplate = "Retornando ao Menu Principal...\nPor favor, aguarde.",
+                MessageTemplate = GetLocalizedReturnMessage(),
                 FadeOutDuration = settings.mapTransitionFadeDuration,
                 RevealDuration = settings.mapTransitionFadeDuration,
                 HoldSeconds = settings.lobbyLoadHoldSeconds
@@ -218,6 +290,13 @@ namespace OdisseiaVR.Tour
             // Só chega aqui se a troca de cena falhou.
             isTransitioning = false;
         }
+
+        private static string GetLocalizedReturnMessage() => LocalizationManager.CurrentLanguage switch
+        {
+            AppLanguage.EN => "Returning to Main Menu...\nPlease wait.",
+            AppLanguage.ES => "Volviendo al Menú Principal...\nPor favor, espere.",
+            _ => "Retornando ao Menu Principal...\nPor favor, aguarde."
+        };
 
         private void OnSkipRequested()
         {

@@ -11,7 +11,8 @@ namespace OdisseiaVR.Tour.Challenges
         private readonly ITourView view;
         private readonly PanoramaPresenter panorama;
         private readonly TourAudio audio;
-        private readonly HotspotManager hotspotManager; // NOVO
+        private readonly HotspotManager hotspotManager;
+        private readonly TourSessionStats stats;
         private readonly MonoBehaviour coroutineHost;
         private readonly float feedbackDelay;
 
@@ -22,14 +23,16 @@ namespace OdisseiaVR.Tour.Challenges
         public ChallengeKind Kind => ChallengeKind.Quiz;
 
         public QuizChallengeHandler(ITourView view, PanoramaPresenter panorama, TourAudio audio,
-                                    HotspotManager hotspotManager, float feedbackDelay, MonoBehaviour coroutineHost)
+                                    HotspotManager hotspotManager, float feedbackDelay,
+                                    MonoBehaviour coroutineHost, TourSessionStats stats = null)
         {
             this.view = view;
             this.panorama = panorama;
             this.audio = audio;
-            this.hotspotManager = hotspotManager; // NOVO
+            this.hotspotManager = hotspotManager;
             this.feedbackDelay = feedbackDelay;
             this.coroutineHost = coroutineHost;
+            this.stats = stats;
         }
 
         public void Begin(ChallengeContext context)
@@ -40,9 +43,9 @@ namespace OdisseiaVR.Tour.Challenges
             audio.PlayMusic(context.Location.BackgroundMusic);
             panorama.Show(quiz.Panorama, quiz.InitialYRotation);
 
-            // Instancia os Hotspots 3D cadastrados para este quiz
             if (hotspotManager != null && quiz.Hotspots != null)
             {
+                stats?.RegisterHotspotsAvailable(quiz.Hotspots.Count);
                 hotspotManager.SpawnHotspots(quiz.Hotspots, quiz.InitialYRotation);
             }
 
@@ -54,7 +57,6 @@ namespace OdisseiaVR.Tour.Challenges
         {
             view.AnswerSelected -= OnAnswerSelected;
 
-            // Limpa os hotspots do cenário ao encerrar o desafio
             if (hotspotManager != null)
             {
                 hotspotManager.ClearHotspots();
@@ -72,7 +74,6 @@ namespace OdisseiaVR.Tour.Challenges
 
         private void OnAnswerSelected(int index)
         {
-            // Ignora cliques enquanto o feedback do clique anterior ainda está em andamento.
             if (quiz == null || feedbackRoutine != null) return;
 
             feedbackRoutine = coroutineHost.StartCoroutine(ShowFeedback(index));
@@ -81,6 +82,9 @@ namespace OdisseiaVR.Tour.Challenges
         private IEnumerator ShowFeedback(int index)
         {
             bool isCorrect = quiz.IsCorrect(index);
+
+            // Registra a tentativa nas estatísticas do tour
+            stats?.RegisterAnswer(quiz.Question, isCorrect);
 
             view.SetInteractable(false);
             view.MarkAnswer(index, isCorrect);
@@ -92,7 +96,6 @@ namespace OdisseiaVR.Tour.Challenges
 
             if (isCorrect)
             {
-                // Limpa os hotspots antes de avançar para a próxima etapa
                 if (hotspotManager != null)
                 {
                     hotspotManager.ClearHotspots();
@@ -102,7 +105,6 @@ namespace OdisseiaVR.Tour.Challenges
             }
             else
             {
-                // Errou: reapresenta a mesma pergunta (restaura cores e botões).
                 view.ShowQuiz(quiz.Question, quiz.Answers);
             }
         }

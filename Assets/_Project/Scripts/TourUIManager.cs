@@ -32,6 +32,7 @@ namespace OdisseiaVR.Tour
         private readonly List<TMP_Text> answerLabels = new List<TMP_Text>();
         private UnityAction[] answerActions;
         private UnityAction exitAction;
+        [SerializeField] private GameObject quizPanelRoot;
 
         private void Awake()
         {
